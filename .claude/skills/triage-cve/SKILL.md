@@ -14,8 +14,8 @@ One job: keep-and-fix vs close for **existing** CVE or GHSA Jiras. A GHSA ticket
 
 Jira writes this skill may make, by **name** never by field ID, and not keyed off issue type:
 
-- **CVSS Score** — set the field when it is on the issue; comment when it is not.
-- **SLA Date** / **Due Date** — only after the package is still present (KEEP). If **SLA Date** is on the issue, use it when filled and set it when empty. If **SLA Date** is not on the issue, use **Due Date** the same way.
+- **CVSS Score** — set the field when it is on the issue; comment when it is not. Set without asking.
+- **SLA Date** / **Due Date** — only after the package is still present (KEEP). If **SLA Date** is on the issue, use it when filled and set it when empty. If **SLA Date** is not on the issue, use **Due Date** the same way. Set without asking.
 - **Keep comment** — only on KEEP, and **only after the user says yes**. Show the draft first. Do not post it unprompted.
 
 Never close because an SLA or due date has passed.
@@ -39,13 +39,13 @@ Manual or explicit only.
 
 If any input is missing, ask for all missing items and stop. Do not infer the branch from the Jira Affects Version or proceed with partial triage. Do not fall back to prodsec `fix_state` and the matrix alone.
 
-If Jira read access is missing, stop and tell the user to configure Jira integration. Jira write is required to persist CVSS and SLA/Due Date. If write is missing, continue keep/close in this conversation, say what was not written, and tell the user to configure Jira write. Team name and component are not required.
+If Jira read access is missing, stop and tell the user to configure Jira integration. Jira write is required to persist CVSS and SLA/Due Date. If write is missing, continue keep/close in this conversation, say what was not written, and tell the user to configure Jira write. Team name and component are not required. Use snake_case for all MCP tool parameters (e.g. `issue_key`, not `issueKey`).
 
-Batch: run the steps below independently per issue. If tickets span different branches, ask which branch applies or triage per branch. Report keep vs close in this conversation. Do not transition or post the resolve comment; name `cve-close` instead. CVSS and SLA/Due Date writes are the exception.
+Batch: more than one Jira in the same session are **disconnected** — do not reuse CVE id, GHSA, score, package, image, branch findings, keep/close, or comments from one ticket on another. Run the steps independently per issue. If tickets span different branches, ask which branch applies to **that** key (do not assume the previous ticket’s branch). Report keep vs close per Jira. Do not transition or post the resolve comment; name `cve-close` instead. CVSS and SLA/Due Date writes are the exception.
 
 ## Per issue
 
-1. **Load the Jira.** Read summary, description, status, labels, Affects Version, **CVSS Score**, **SLA Date**, and **Due Date** (use field names, not IDs). Record whether **CVSS Score** and **SLA Date** are **on the issue** (present in the payload, even if empty) and whether each has a value. Record **Due Date** if set. Do not apply SLA yet. Extract `CVE-YYYY-NNNNN` if present. If none, extract `GHSA-xxxx-xxxx-xxxx` from summary, labels, or description and **resolve it to a CVE** before any later step:
+1. **Load the Jira.** Read summary, description, status, labels, Affects Version, **CVSS Score**, **SLA Date**, and **Due Date** (use field names, not IDs). Record whether **CVSS Score** is **on the issue** (present in the payload, even if empty) and whether it has a value. If **CVSS Score** is on the issue, also record whether **SLA Date** is on the issue and has a value; if **CVSS Score** is not on the issue, skip checking for **SLA Date** (it won't be there either) and record **Due Date** instead. Do not apply SLA yet. Extract `CVE-YYYY-NNNNN` if present. If none, extract `GHSA-xxxx-xxxx-xxxx` from summary, labels, or description and **resolve it to a CVE** before any later step:
 
    ```bash
    curl -sS -H 'Accept: application/vnd.github+json' \
@@ -54,7 +54,7 @@ Batch: run the steps below independently per issue. If tickets span different br
 
    Use `cve_id` from that JSON. Report both the GHSA and the resolved CVE. If `cve_id` is null or the advisory is not found, skip this issue and ask. If there is neither a CVE nor a GHSA, skip this issue and ask.
 
-   Extract flaw source: `pscomponent:` label, else image path in summary (e.g. `rhoai/<image-name>`), else the component/image token on a GHSA ticket (title, `Component :` in the description, or labels). Record the affected **package**, **ecosystem**, and **fixed version** from the Jira (summary, description `Package :` / `Component :` / `Fixed In`, labels, Upstream Affected Component). From that, record **search scope** for step 5 — do not wait until the repo walk:
+   Extract flaw source: `pscomponent:` label, else image path in summary (e.g. `rhoai/<image-name>`), else the component/image token on a GHSA ticket (title, `Component :` in the description, or labels). If **CVSS Score** was on the issue, also record whether **VEX Justification** is on the issue (present in the payload, even if empty); if **CVSS Score** was not on the issue, skip checking for **VEX Justification** (it won't be there either). Record the affected **package**, **ecosystem**, and **fixed version** from the Jira (summary, description `Package :` / `Component :` / `Fixed In`, labels, Upstream Affected Component). From that, record **search scope** for step 5 — do not wait until the repo walk:
 
    - **App manifests** — language package (Go module, PyPI, Maven, npm, crates, …) or a named lockfile/manifest (`go.mod`, `pyproject.toml`, `pom.xml`, …).
    - **Base / OS image** — RPM/deb/apk, NEVRA (`giflib`, `.el9`, `ubi`, `FROM`, base image).
@@ -94,18 +94,17 @@ Batch: run the steps below independently per issue. If tickets span different br
    - For **Affected** or when prodsec is stale: verify on the **branch the user provided** in the target repository. Cross-check branch vs Jira affected version; if they disagree, note it and use the provided branch.
    - **Scope the repo check from the Jira** (step 1). Do **not** grep the whole tree for the CVE id. Do **not** open manifests or Dockerfiles that are out of scope.
      - **App manifests** — only that ecosystem’s lockfiles/manifests (e.g. `go.mod` / `go.sum`, `pyproject.toml` / lock, `pom.xml`). Skip Dockerfiles, RPM locks, and source.
-     - **Base / OS image** — only `FROM` / base recipe, RPM/apk/deb pins or `.rpm.lock`, and the **built image** when a tag/digest can be resolved. Skip application lockfiles and source.
-     - **Ambiguous** — all three layers below.
-   - Layers (use only those in scope). Recipe can lie; for **base / OS** the built image is ground truth when available:
+     - **Base / OS image** — resolve the `FROM` tag (and the built image tag/digest when one exists), **pull that image** (`--platform linux/amd64`). **Wait until the pull completes.** Then query the installed package. Skip application lockfiles and source. Do not decide from the Dockerfile text alone.
+     - **Ambiguous** — all three layers below. If any in-scope layer is base/OS, still **pull the image** (`--platform linux/amd64`). **Wait until the pull completes.**
+   - Layers (use only those in scope). Recipe can lie; for **base / OS**, the **pulled image** is ground truth:
      - **Application layer** — lockfiles and manifests in scope.
-     - **Base / OS layer** — `FROM` tag; packages in the image recipe; Konflux/brew prefetch or `.rpm.lock`; flawed RPMs in base or later layers.
-     - **Built image** — pull or inspect the **actual built container** for this branch/version when a tag or digest can be resolved (build metadata, `images.yaml`, brew/konflux output, internal registry path for the `pscomponent` image). Use image inspection tools (e.g. `skopeo inspect`, `podman`/`docker` pull and query installed RPMs or the flawed library version). In **base / OS** scope, prefer this over recipe-only when closing.
-     - Compare package versions to the fixed version in the flaw description (Red Hat CVE JSON or Jira flaw text).
-     - If the built image cannot be resolved or pulled, say **built image not verified**. Do not **close** on “already fixed” without built-image confirmation when scope includes base/OS, prodsec is still **Affected**, and the recipe is ambiguous.
+     - **Base / OS layer** — `FROM` tag to know **which image to pull**; RPM/apk/deb pins or `.rpm.lock` only as a hint.
+     - **Built / base image** — **pull** the image (`podman`/`docker` pull `--platform linux/amd64`, or `skopeo` if pull is blocked). **Wait until the pull completes.** Then query the flawed package (RPM/apk/deb version, or the library in the image). Prefer the **built** image for this branch/version when a tag or digest can be resolved; otherwise pull the **FROM** base. Compare to the fixed version in the flaw description.
+     - If the image cannot be pulled, say **image not pulled** and do **not** CLOSE as already fixed. KEEP if the recipe still shows a vulnerable pin; otherwise stop and ask (registry, tag, or credentials).
    - **CLOSE** only when:
      - Prodsec **Not affected** (above), or unsupported/EOL (step 3), or
-     - The vulnerable package is **absent** or **already at a fixed version** in every **in-scope** layer (built image included when scope is base/OS and the image was inspected).
-   - **KEEP** when the vulnerable package is still at a vulnerable version in an **in-scope** layer, or prodsec is **Affected** and an in-scope recipe still shows exposure (built image not verified).
+     - The vulnerable package is **absent** or **already at a fixed version** in every **in-scope** layer. For **base / OS**, that means the **pulled image**, not the recipe alone.
+   - **KEEP** when the pulled image (base scope) or an in-scope manifest (app scope) still has the package at a vulnerable version.
    - Report **search scope** in the table. **Never close** solely because the application does not call the vulnerable code path or library.
    - **Never close** because **SLA Date** or **Due Date** has passed. If the package is **not** present (absent or already fixed) or prodsec **Not affected**, **CLOSE** and **skip** SLA (no persist, no overdue warning).
 
@@ -116,8 +115,8 @@ Batch: run the steps below independently per issue. If tickets span different br
    Clock when a date must be computed: Jira **created** date. Critical **7** calendar days, Important **28**, Moderate **57**, Low **180**. Use **YYYY-MM-DD**.
 
    - **SLA Date** on the issue **and populated** with a readable date: use it. Do not overwrite.
-   - **SLA Date** on the issue but **empty**: compute (or copy **Due Date** if that is already a date) and set **SLA Date** by name. If set is rejected, set **Due Date** instead.
-   - **SLA Date** not on the issue: if **Due Date** is populated, use it. If empty, compute and set **Due Date** by name.
+   - **SLA Date** on the issue but **empty**: compute (or copy **Due Date** if that is already a date) and set **SLA Date** by name without asking. If set is rejected, set **Due Date** instead.
+   - **SLA Date** not on the issue: if **Due Date** is populated, use it. If empty, compute and set **Due Date** by name without asking.
    - If the issue is still open (not Resolved or Closed) **and** that date is **before today**: do **not** close. Tell the user plainly that the **SLA due date has passed** and they **should fix the CVE ASAP**. Put that warning first in the KEEP report.
    - If write fails, still report the date and any overdue warning in this conversation.
 
@@ -127,21 +126,22 @@ Batch: run the steps below independently per issue. If tickets span different br
 
    > **Keep open.** `sqlite-libs` is still in the UBI base of `rhoai/odh-kueue-controller-rhel9` at a vulnerable version (not in `go.mod`). Rebuild on a fixed UBI. **SLA due: 2026-09-16.**
 
-8. **Close** — report using the **Report format** below. Fill **VEX Justification** and **Resolution** from this map (same names `cve-close` will set). Do **not** search Jira field catalogs. Do **not** use Vulnerable Code not in Execute Path or Vulnerable Code not Present — keep those tickets when the package is still in the image.
+8. **Close** — report using the **Report format** below. Fill **VEX Justification** and **Resolution** from this map (same names `cve-close` will set). Do **not** search Jira field catalogs. If **VEX Justification** is **not** on the issue (typical Bug), put the map wording in the proposed resolve comment instead of a field. Do **not** use Vulnerable Code not in Execute Path. **Vulnerable Code not Present** is allowed when the vulnerable code is not in the artifact — **not** because the app never calls a package that is still shipped.
 
    | Close reason | VEX Justification | Resolution |
    | --- | --- | --- |
    | unsupported / EOL | unset | Not a Bug |
    | prodsec not affected | Component not Present | Not a Bug |
    | package absent | Component not Present | Not a Bug |
+   | vulnerable code not present | Vulnerable Code not Present | Not a Bug |
    | already fixed | unset | Done |
    | inline mitigation (user override) | Inline Mitigations already Exist | Not a Bug |
 
-   Show the proposed **resolve comment** for review. Do not tell the user to copy-paste. Do not transition or post that comment. Name `cve-close` and pass Jira key(s), close reason, and the comment. Skip SLA persist and overdue warning on CLOSE.
+   Show the proposed **resolve comment** for review. When VEX is **unset** (EOL or already fixed), the comment must still say why. Do not tell the user to copy-paste. Do not transition or post that comment. Name `cve-close` and pass Jira key(s), close reason, and the comment. Skip SLA persist and overdue warning on CLOSE.
 
 ## Report format
 
-Always present triage results as **markdown tables** — not prose lists. One table per Jira. For batch triage, repeat per issue.
+Always present triage results as **markdown tables** — not prose lists. One table per Jira. For batch triage, repeat per issue; do not merge tickets into one narrative.
 
 ### CLOSE
 
@@ -164,7 +164,7 @@ Always present triage results as **markdown tables** — not prose lists. One ta
 | Built image | registry tag/digest inspected; flawed package version found or absent |
 | App dependencies | e.g. not in go.mod; or version if present |
 | VEX status | known_not_affected / fixed |
-| VEX Justification | exact dropdown name, or unset |
+| VEX Justification | exact dropdown name, or unset; **in comment** if the field is not on the issue |
 | Resolution | Not a Bug / Done |
 | Why close | EOL, prodsec not affected, package absent from app+base+built image, or fixed in all checked layers |
 

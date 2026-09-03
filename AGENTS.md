@@ -23,7 +23,7 @@ The full workflow may use:
 
 Detect language from the target repository when the skill operates on a repo. Resolve Jira project, board, and component from the names the user provided, using the Jira tools available.
 
-MCP: a skill must have the tools **it** uses. If those are missing, stop and tell the user to set them up. Do not require GitHub MCP for a Jira-only skill, or Jira MCP for a repo-only skill. Do not hardcode MCP server or tool names in skills.
+MCP: a skill must have the tools **it** uses. If those are missing, stop and tell the user to set them up. Do not require GitHub MCP for a Jira-only skill, or Jira MCP for a repo-only skill. Do not hardcode MCP server or tool names in skills. **Always use snake_case parameter names** when calling MCP tools (e.g. `issue_key`, not `issueKey`).
 
 ## Durable and agnostic
 
