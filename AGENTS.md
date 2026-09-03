@@ -17,7 +17,9 @@ The full workflow may use:
 | Target repository | Local path or clone URL of the codebase to scan and fix |
 | Team name | Jira team / board name |
 | Component name | Jira component name on that team’s project |
-| Jira key(s) | Existing CVE tickets (e.g. triage) |
+| Jira key(s) | Existing CVE or GHSA tickets (e.g. triage) |
+| Branch | Git branch in the target repository to inspect (required for `triage-cve`) |
+| Close reason, resolve comment | Required for `cve-close` after a close decision |
 
 Detect language from the target repository when the skill operates on a repo. Resolve Jira project, board, and component from the names the user provided, using the Jira tools available.
 
@@ -49,4 +51,4 @@ Before adding or changing a skill:
 - [ ] No pinned support dates or tool versions
 - [ ] Works in Cursor and Claude Code
 - [ ] Next skill named, or explicitly none
-- [ ] You would run it without knowing the team or git repo
+- [ ] You would run it without knowing the team; each skill asks for the runtime inputs it needs (e.g. triage-cve asks for Jira keys, target repository, and branch; cve-close asks for Jira keys, close reason, and resolve comment)
